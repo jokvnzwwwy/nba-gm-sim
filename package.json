@@ -1,0 +1,26 @@
+{
+  "name": "nba-gm-sim",
+  "version": "1.0.0",
+  "description": "手機優先的籃球總經理模擬 PWA（不含球員資料）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p . && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc -p .",
+    "calibrate": "vitest run scripts/calibrate.test.ts"
+  },
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "preact": "^11.3.0"
+  },
+  "private": true,
+  "type": "module"
+}
