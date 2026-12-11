@@ -1,0 +1,7 @@
+node_modules/
+dist/
+# 球員資料只存在本機，絕不進 repo
+data/
+*.csv
+*.save.json
+.DS_Store
