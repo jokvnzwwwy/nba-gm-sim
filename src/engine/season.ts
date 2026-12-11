@@ -15,13 +15,27 @@ export function newSeason(league: League, seed: number): SeasonState {
 }
 
 function playGame(league: League, s: SeasonState, rng: Rng, home: string, away: string, kind: GameResult['kind'], day: number): GameResult {
+  const inj = (s.injured ??= {});
   const side = (name: string) => {
-    const players = league.players.filter((p) => p.team === name);
-    return { name, players, rotation: reconcileRotation(league.rotations[name], players) };
+    const all = league.players.filter((p) => p.team === name);
+    const healthy = all.filter((p) => !inj[p.id]);
+    const players = healthy.length >= 8 ? healthy : all;
+    if (players.length < 5) throw new Error(`${name} 只有 ${players.length} 名球員，無法比賽`);
+    const rot = reconcileRotation(league.rotations[name], all);
+    return { name, players, rotation: { ...rot, order: rot.order.filter((id) => players.some((p) => p.id === id)) }, tactics: league.tactics?.[name] };
   };
-  const out = simulateGame({ home: side(home), away: side(away) }, rng);
+  const H = side(home), A = side(away);
+  const out = simulateGame({ home: H, away: A, injuries: league.injuries }, rng);
   const g: GameResult = { id: s.results.length, day, home, away, hs: out.hs, as: out.as, ot: out.ot, kind, box: out.box };
   s.results.push(g);
+  // 傷兵：已缺陣的人減一場，新受傷的人加入
+  for (const p of league.players) {
+    if ((p.team === home || p.team === away) && inj[p.id]) {
+      inj[p.id].games -= 1;
+      if (inj[p.id].games <= 0) delete inj[p.id];
+    }
+  }
+  for (const x of out.injuries) inj[x.id] = { games: x.games, level: x.level };
   return g;
 }
 
@@ -183,16 +197,18 @@ function stepPlayoffs(league: League, s: SeasonState, rng: Rng) {
 export type SimTarget =
   | { kind: 'days'; n: number }
   | { kind: 'endRegular' }
+  | { kind: 'deadline' }
   | { kind: 'endPlayoffs' };
 
 /** 推進賽季，直接修改 s。回傳本次新增的比賽數。 */
-export function advance(league: League, s: SeasonState, target: SimTarget, onProgress?: (done: number) => void): number {
+export function advance(league: League, s: SeasonState, target: SimTarget, onProgress?: (done: number) => void, onDayEnd?: (day: number, rng: Rng) => void): number {
   const rng = new Rng(s.rngState);
   const start = s.results.length;
   const lastDay = lastScheduledDay(s);
   let days = 0;
   const keepGoing = () => {
     if (target.kind === 'days') return days < target.n;
+    if (target.kind === 'deadline') return s.phase === 'regular' && s.day < (s.deadlineDay ?? 0);
     if (target.kind === 'endRegular') return s.phase === 'regular';
     return s.phase !== 'done';
   };
@@ -200,6 +216,7 @@ export function advance(league: League, s: SeasonState, target: SimTarget, onPro
     if (s.phase === 'regular') {
       s.day++;
       for (const g of s.schedule) if (g.day === s.day) playGame(league, s, rng, g.home, g.away, 'reg', s.day);
+      onDayEnd?.(s.day, rng);
       if (s.day >= lastDay) { s.phase = 'playin'; setupPlayIn(league, s); }
     } else if (s.phase === 'playin') {
       const more = stepPlayIn(league, s, rng);

@@ -39,10 +39,17 @@ export interface Player {
   overall: number;
   potential: number;
   r: Ratings;
+  /** 選秀資訊（由本遊戲產生的新秀才有） */
+  draft?: { year: number; pick: number; team: string };
+  /** 潛力是否對玩家隱藏（新秀進聯盟後，隨上場逐年揭露） */
+  hiddenPot?: boolean;
+  /** 已在聯盟打了幾季 */
+  seasons?: number;
 }
 
 /** 可以由使用者修改的欄位 */
 export type EditableKey = 'name' | 'position' | 'age' | 'height_cm' | 'potential' | AttrKey | TendKey;
+/** 修改以「差值」儲存（名字、位置除外），所以球員逐年成長後，你的修改仍疊加在上面 */
 export type PlayerEdit = Partial<Record<EditableKey, string | number>>;
 export type Edits = Record<string, PlayerEdit>;
 
@@ -60,10 +67,19 @@ export interface Rotation {
   manual: boolean;
 }
 
+export interface Tactics {
+  pace: number; // -2..2
+  three: number; // -2..2
+  defense: number; // -2..2 防守積極度
+}
+
 export interface League {
   teams: Team[];
   players: Player[]; // 已套用修改的「有效」球員
   rotations: Record<string, Rotation>;
+  tactics?: Record<string, Tactics>;
+  /** 是否啟用傷病 */
+  injuries?: boolean;
 }
 
 export const STAT_KEYS = [
@@ -132,6 +148,12 @@ export interface SeasonState {
   series: Series[];
   champion?: string;
   seeds?: Record<Conference, string[]>; // 季後賽 1–8 種子
+  /** 傷兵：球員 id → 剩餘缺陣場數 */
+  injured?: Record<string, { games: number; level: 1 | 2 | 3 }>;
+  /** 交易紀錄（AI 互相交易也會記錄） */
+  transactions?: Array<{ day: number; text: string }>;
+  /** 交易截止日 */
+  deadlineDay?: number;
 }
 
 export interface StandingRow {

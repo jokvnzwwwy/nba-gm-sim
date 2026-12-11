@@ -1,17 +1,19 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import { emptyLine, playerTotals, type Player, type SeasonState, type StatLine } from '../engine';
+import { emptyLine, playerTotals, type SeasonState, type StatLine } from '../engine';
 
 export type Route =
-  | { tab: 'season' } | { tab: 'standings' } | { tab: 'teams' } | { tab: 'leaders' } | { tab: 'settings' }
-  | { tab: 'team'; team: string } | { tab: 'player'; id: string };
+  | { tab: 'office' } | { tab: 'standings' } | { tab: 'roster' } | { tab: 'draft' } | { tab: 'market' } | { tab: 'more' }
+  | { tab: 'team'; team: string } | { tab: 'player'; id: string } | { tab: 'prospect'; id: string }
+  | { tab: 'leaders' } | { tab: 'lab' } | { tab: 'history' } | { tab: 'settings' } | { tab: 'trade'; team?: string; give?: string; get?: string }
+  | { tab: 'freeagents' } | { tab: 'news' } | { tab: 'teams' };
 
 export function Collapse(props: { title: ComponentChildren; badge?: ComponentChildren; open?: boolean; children: ComponentChildren }) {
   const [open, setOpen] = useState(props.open ?? false);
   return (
     <section class="card collapse">
       <button class="collapse-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span>{props.title}</span>
+        <span class="grow" style={{ textAlign: 'left' }}>{props.title}</span>
         <span class="row-gap">{props.badge}<span class="chev">{open ? '▾' : '▸'}</span></span>
       </button>
       {open && <div class="collapse-body">{props.children}</div>}
@@ -45,10 +47,4 @@ export function seasonTotals(s: SeasonState | null) {
   return v;
 }
 
-export function ovrClass(v: number) {
-  return v >= 85 ? 'ovr ovr-a' : v >= 78 ? 'ovr ovr-b' : v >= 70 ? 'ovr ovr-c' : 'ovr ovr-d';
-}
-
-export function PlayerChip({ p, onOpen }: { p: Player; onOpen: () => void }) {
-  return <button class="link" onClick={onOpen}>{p.name}</button>;
-}
+export const money = (m: number) => `${m.toFixed(1)}M`;

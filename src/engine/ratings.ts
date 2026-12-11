@@ -1,9 +1,9 @@
 // 屬性 → 能力的換算、修改的套用、overall 重算。
-import { ATTR_KEYS, TEND_KEYS, type Edits, type Player, type PlayerEdit, type Position, type Ratings } from './types';
+import { ATTR_KEYS, TEND_KEYS, type AttrKey, type EditableKey, type Edits, type Player, type PlayerEdit, type Position, type Ratings } from './types';
 
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-export const attrMean = (r: Ratings) => ATTR_KEYS.reduce((s, k) => s + r[k], 0) / ATTR_KEYS.length;
+export const attrMean = (r: Record<AttrKey, number>) => ATTR_KEYS.reduce((s, k) => s + r[k], 0) / ATTR_KEYS.length;
 
 /**
  * 修改後 overall = CSV 原值 + (修改後 36 項平均 − 原始 36 項平均)，四捨五入。
@@ -15,18 +15,21 @@ export function recomputeOverall(base: Player, r: Ratings): number {
   return clamp(Math.round(base.overall + delta), 0, 99);
 }
 
+const NUM_FIELDS = ['age', 'height_cm', 'potential'] as const;
+
+/** 套用修改（差值）。名字、位置為直接取代。 */
 export function applyEdit(base: Player, edit: PlayerEdit | undefined): Player {
   if (!edit || Object.keys(edit).length === 0) return base;
   const r = { ...base.r };
-  for (const k of [...ATTR_KEYS, ...TEND_KEYS]) if (edit[k] !== undefined) r[k] = clamp(Math.round(Number(edit[k])), 0, 99);
+  for (const k of [...ATTR_KEYS, ...TEND_KEYS]) if (edit[k] !== undefined) r[k] = clamp(Math.round(base.r[k] + Number(edit[k])), 0, 99);
   const p: Player = {
     ...base,
     r,
     name: edit.name !== undefined ? String(edit.name) : base.name,
     position: (edit.position as Position) ?? base.position,
-    age: edit.age !== undefined ? Number(edit.age) : base.age,
-    height_cm: edit.height_cm !== undefined ? Number(edit.height_cm) : base.height_cm,
-    potential: edit.potential !== undefined ? clamp(Number(edit.potential), 0, 99) : base.potential,
+    age: edit.age !== undefined ? base.age + Number(edit.age) : base.age,
+    height_cm: edit.height_cm !== undefined ? base.height_cm + Number(edit.height_cm) : base.height_cm,
+    potential: edit.potential !== undefined ? clamp(base.potential + Number(edit.potential), 0, 99) : base.potential,
   };
   p.overall = recomputeOverall(base, r);
   return p;
@@ -36,14 +39,29 @@ export function applyEdits(base: Player[], edits: Edits): Player[] {
   return base.map((p) => applyEdit(p, edits[p.id]));
 }
 
-/** 只保留與原值不同的欄位；沒有差異就回傳 undefined */
-export function normalizeEdit(base: Player, edit: PlayerEdit): PlayerEdit | undefined {
+/** 把畫面上的絕對值轉成差值；與原值相同的欄位會被移除。沒有差異就回傳 undefined。 */
+export function editFromValues(base: Player, values: Partial<Record<EditableKey, string | number>>): PlayerEdit | undefined {
   const out: PlayerEdit = {};
-  for (const [k, v] of Object.entries(edit) as [keyof PlayerEdit, string | number][]) {
-    const orig = k in base.r ? base.r[k as keyof Ratings] : (base as unknown as Record<string, unknown>)[k];
-    if (v !== undefined && String(v) !== String(orig)) out[k] = v;
+  for (const [k, v] of Object.entries(values) as [EditableKey, string | number][]) {
+    if (v === undefined) continue;
+    if (k === 'name' || k === 'position') { if (v !== base[k]) out[k] = v; continue; }
+    const orig = (NUM_FIELDS as readonly string[]).includes(k) ? (base as unknown as Record<string, number>)[k] : base.r[k as keyof Ratings];
+    const d = Math.round(Number(v)) - orig;
+    if (d !== 0) out[k] = d;
   }
   return Object.keys(out).length ? out : undefined;
+}
+
+/** 把有效球員的所有可編輯欄位讀成絕對值 */
+export function editableValues(p: Player): Record<EditableKey, string | number> {
+  const v: Record<string, string | number> = { name: p.name, position: p.position, age: p.age, height_cm: p.height_cm, potential: p.potential };
+  for (const k of [...ATTR_KEYS, ...TEND_KEYS]) v[k] = p.r[k];
+  return v as Record<EditableKey, string | number>;
+}
+
+/** 舊版（v1）存檔的修改是絕對值，轉成差值 */
+export function absoluteEditToDelta(base: Player, abs: PlayerEdit): PlayerEdit | undefined {
+  return editFromValues(base, abs);
 }
 
 /** 身高換算到 0–99：184 cm → 0，217 cm → 99（CSV 的範圍） */
