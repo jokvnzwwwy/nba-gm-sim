@@ -13,7 +13,7 @@ function download(name: string, text: string) {
 
 export function SettingsTab({ game, league }: { game: Game; league: League }) {
   const d = game.data!;
-  const [confirm, setConfirm] = useState<null | 'revert' | 'clear' | 'season'>(null);
+  const [confirm, setConfirm] = useState<null | 'revert' | 'clear' | 'season' | 'career'>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [reimport, setReimport] = useState(false);
   const editCount = Object.keys(d.edits).length;
@@ -28,7 +28,7 @@ export function SettingsTab({ game, league }: { game: Game; league: League }) {
     );
   }
 
-  const ask = (kind: 'revert' | 'clear' | 'season', label: string, run: () => unknown) => confirm === kind ? (
+  const ask = (kind: 'revert' | 'clear' | 'season' | 'career', label: string, run: () => unknown) => confirm === kind ? (
     <div class="confirm">
       <span>確定要{label}？</span>
       <button class="btn small danger" onClick={async () => { await run(); setConfirm(null); setMsg(`已${label}。`); }}>確定</button>
@@ -44,6 +44,20 @@ export function SettingsTab({ game, league }: { game: Game; league: League }) {
         <select value={d.settings.myTeam} onChange={(e) => game.setSettings({ myTeam: (e.target as HTMLSelectElement).value })}>
           {league.teams.map((t) => <option value={t.name}>{t.name}</option>)}
         </select>
+      </div>
+
+      <div class="card">
+        <h3>聯盟規則</h3>
+        {([
+          ['injuries', '傷病', '開啟後球員比賽中可能受傷（輕、中、重三級），缺陣期間不能上場。'],
+          ['allowOverCap', '我的球隊可超過薪資上限', '交易時不用薪資配對、自由市場可以直接超過上限簽人（仍要付奢侈稅）。'],
+          ['aiTrades', 'AI 球隊之間會交易', '交易截止日前，電腦球隊偶爾會互相交易。'],
+        ] as const).map(([k, t, sub]) => (
+          <div class="toggle">
+            <div><div class="strong">{t}</div><div class="tiny muted">{sub}</div></div>
+            <button class={`switch ${d.settings[k] ? 'on' : ''}`} aria-pressed={d.settings[k]} aria-label={t} onClick={() => game.setSettings({ [k]: !d.settings[k] })} />
+          </div>
+        ))}
       </div>
 
       <div class="card">
@@ -65,10 +79,11 @@ export function SettingsTab({ game, league }: { game: Game; league: League }) {
       </div>
 
       <div class="card">
-        <h3>修改與賽季</h3>
-        <p class="muted small">目前有 {editCount} 位球員被修改。原始名單（{d.base.fileName}）永遠保留，可一鍵還原。</p>
+        <h3>修改與生涯</h3>
+        <p class="muted small">目前有 {editCount} 位球員被修改。原始名單（{d.base.fileName}）永遠保留，可一鍵還原。修改是「加在球員目前能力上的差值」，所以球員成長或退化後，你的修改仍然有效。</p>
         {ask('revert', '還原所有球員修改', () => game.replaceAll({ ...d, edits: {} }))}
-        {ask('season', '重新開始本賽季', () => game.startNewSeason())}
+        {d.world.phase === 'regular' && ask('season', '重新開始本賽季', () => game.restartSeason())}
+        {ask('career', '重新開始生涯（回到第 1 季）', () => game.resetCareer())}
         <button class="btn block" onClick={() => setReimport(true)}>重新匯入 players.csv</button>
       </div>
 

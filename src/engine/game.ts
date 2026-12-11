@@ -2,7 +2,7 @@
 import { composite, type Composite } from './ratings';
 import { Rng } from './rng';
 import { targetMinutes } from './rotation';
-import { POSITIONS, STAT_KEYS, type Player, type Rotation, type StatKey } from './types';
+import { POSITIONS, STAT_KEYS, type Player, type Rotation, type StatKey, type Tactics } from './types';
 
 /** 可調整的引擎常數（不是球員資料）。校準目標見計畫書 2.4 節。 */
 export const TUNING = {
@@ -46,12 +46,13 @@ interface TeamSim {
   roster: SimPlayer[];
   onCourt: SimPlayer[];
   pts: number;
+  tac: Tactics;
 }
 
 const logit = (p: number) => Math.log(p / (1 - p));
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
 
-function makeSim(p: Player, order: number, targetMin: number, rng: Rng): SimPlayer {
+function makeSim(p: Player, order: number, targetMin: number, rng: Rng, tac: Tactics): SimPlayer {
   const c = composite(p);
   const r = p.r;
   const t = {
@@ -63,7 +64,7 @@ function makeSim(p: Player, order: number, targetMin: number, rng: Rng): SimPlay
     t.mid * (c.mid / 75) ** 1.5,
     t.drive * (c.drive / 75) * (c.finish / 75),
     t.post * (c.post / 75) ** 1.5,
-  ].map((w) => Math.max(0.5, w));
+  ].map((w, i) => Math.max(0.5, w * (i === 0 ? 1 + 0.18 * tac.three : i >= 2 ? 1 - 0.06 * tac.three : 1)));
   const mixTotal = shotMix.reduce((a, b) => a + b, 0);
   const offScore = (shotMix[0] * c.three + shotMix[1] * c.mid + shotMix[2] * (0.5 * c.drive + 0.5 * c.finish) + shotMix[3] * c.post) / mixTotal;
   return {
@@ -112,6 +113,7 @@ function chooseLineup(team: TeamSim, remaining: number, forceStarters: boolean, 
 
 const off = (sp: SimPlayer, v: number) => v + sp.formOff - (1 - sp.energy) * TUNING.fatiguePenalty;
 const def = (sp: SimPlayer, v: number) => v + sp.formDef - (1 - sp.energy) * TUNING.fatiguePenalty;
+const NO_TAC: Tactics = { pace: 0, three: 0, defense: 0 };
 const avg = (arr: SimPlayer[], f: (s: SimPlayer) => number) => arr.reduce((a, s) => a + f(s), 0) / arr.length;
 
 function freeThrows(sp: SimPlayer, n: number, rng: Rng): { made: number; lastMissed: boolean } {
@@ -133,7 +135,7 @@ function possession(o: TeamSim, d: TeamSim, home: boolean, rng: Rng): number {
   let forced: ShotType | null = null;
 
   // 失誤
-  const pressure = avg(D, (s) => def(s, s.c.stealC) * (0.7 + 0.6 * s.t.steal / 100));
+  const pressure = avg(D, (s) => def(s, s.c.stealC) * (0.7 + 0.6 * s.t.steal / 100)) + 3 * d.tac.defense;
   const pTo = T.turnoverBase * Math.exp(0.035 * (pressure - 75) - 0.03 * (off(shooter, shooter.c.security) - 75));
   if (rng.chance(pTo)) {
     shooter.st[S.tov]++;
@@ -176,9 +178,9 @@ function possession(o: TeamSim, d: TeamSim, home: boolean, rng: Rng): number {
     }
     const is3 = type === 'three';
     const aggr = 1 + 0.3 * (blocker.t.block - 50) / 50;
-    const fouled = rng.chance(T.foul[type] * (shooter.p.r.draw_foul / 75) ** 1.5 * (type === 'drive' || type === 'post' ? aggr : 1));
+    const fouled = rng.chance(T.foul[type] * (shooter.p.r.draw_foul / 75) ** 1.5 * (type === 'drive' || type === 'post' ? aggr : 1) * (1 + 0.08 * d.tac.defense));
     const blocked = rng.chance(T.block[type] * (def(blocker, blocker.c.blockC) / 75) ** 3 * (0.6 + 0.8 * blocker.t.block / 100));
-    let x = logit(T.base[type]) + T.slope[type] * (offR - defR) / 10 + (shooter.c.shotIq - 75) * 0.004;
+    let x = logit(T.base[type]) + T.slope[type] * (offR - defR - 0.8 * d.tac.defense) / 10 + (shooter.c.shotIq - 75) * 0.004;
     if (passer) x += T.assistedBonus;
     if (home) x += T.homeBonus;
     let p = sigmoid(x);
@@ -226,10 +228,12 @@ function rebounder(L: SimPlayer[], side: 'o' | 'd', rng: Rng): SimPlayer {
 }
 function reboundDef(D: SimPlayer[], rng: Rng) { rebounder(D, 'd', rng).st[S.drb]++; }
 
+export interface GameSide { name: string; players: Player[]; rotation: Rotation; tactics?: Tactics }
 export interface GameInput {
-  home: { name: string; players: Player[]; rotation: Rotation };
-  away: { name: string; players: Player[]; rotation: Rotation };
+  home: GameSide;
+  away: GameSide;
   neutralSite?: boolean;
+  injuries?: boolean;
 }
 
 export interface GameOutput {
@@ -237,18 +241,23 @@ export interface GameOutput {
   as: number;
   ot: number;
   box: Array<[string, ...number[]]>;
+  injuries: Array<{ id: string; games: number; level: 1 | 2 | 3 }>;
 }
 
 export function simulateGame(input: GameInput, rng: Rng): GameOutput {
   const build = (side: GameInput['home']): TeamSim => {
     const mins = targetMinutes(side.rotation);
     const byId = new Map(side.players.map((p) => [p.id, p]));
-    const roster = side.rotation.order.filter((id) => byId.has(id)).map((id, i) => makeSim(byId.get(id)!, i, mins.get(id) ?? 0, rng));
-    return { name: side.name, roster, onCourt: [], pts: 0 };
+    const tac = side.tactics ?? NO_TAC;
+    const ids = side.rotation.order.filter((id) => byId.has(id));
+    // 缺陣球員的上場時間依順位往後遞補
+    const slots = side.rotation.order.map((id) => mins.get(id) ?? 0);
+    const roster = ids.map((id, i) => makeSim(byId.get(id)!, i, slots[i] ?? 0, rng, tac));
+    return { name: side.name, roster, onCourt: [], pts: 0, tac };
   };
   const H = build(input.home), A = build(input.away);
   const speed = (t: TeamSim) => avg(t.roster.slice(0, 8), (s) => s.c.speed);
-  const pace = 1 + 0.004 * ((speed(H) + speed(A)) / 2 - 75);
+  const pace = (1 + 0.004 * ((speed(H) + speed(A)) / 2 - 75)) * (1 + 0.03 * (H.tac.pace + A.tac.pace) / 2);
   const possSec = TUNING.possessionSec / pace;
   const homeEdge = !input.neutralSite;
 
@@ -298,5 +307,18 @@ export function simulateGame(input: GameInput, rng: Rng): GameOutput {
       box.push([sp.p.id, ...sp.st]);
     }
   }
-  return { hs: H.pts, as: A.pts, ot, box };
+  const injuries: GameOutput['injuries'] = [];
+  if (input.injuries) {
+    for (const t of [H, A]) for (const sp of t.roster) {
+      if (sp.played <= 0) continue;
+      const p = 0.005 * (sp.played / 2160) * (1.5 - sp.p.r.durability / 100) ** 2;
+      if (rng.chance(p)) {
+        const roll = rng.next();
+        const level = roll < 0.7 ? 1 : roll < 0.95 ? 2 : 3;
+        const games = level === 1 ? 1 + rng.int(5) : level === 2 ? 6 + rng.int(15) : 21 + rng.int(40);
+        injuries.push({ id: sp.p.id, games, level });
+      }
+    }
+  }
+  return { hs: H.pts, as: A.pts, ot, box, injuries };
 }

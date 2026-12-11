@@ -1,3 +1,4 @@
+import './ui/pxStyles';
 import { render } from 'preact';
 import { App } from './ui/App';
 import './style.css';

@@ -1,27 +1,10 @@
 // 引擎單元測試：只用測試內產生的假資料，不讀任何球員檔案。
 import { describe, expect, it } from 'vitest';
+import { fakeCsv } from './testutil/fake';
 import {
   ATTR_KEYS, POSITIONS, REQUIRED_COLUMNS, Rng, TEND_KEYS, advance, applyEdit, autoRotation, importPlayersCsv,
-  makeSchedule, newSeason, normalizeEdit, playerTotals, standings, type League, type Team,
+  makeSchedule, newSeason, editFromValues, playerTotals, standings, type League, type Team,
 } from '.';
-
-function fakeCsv(teams = 30, perTeam = 12, seed = 1): string {
-  const rng = new Rng(seed);
-  const lines = [REQUIRED_COLUMNS.join(',')];
-  let id = 1;
-  for (let t = 1; t <= teams; t++) {
-    for (let i = 0; i < perTeam; i++) {
-      const pos = POSITIONS[i % 5];
-      const ovr = 60 + rng.int(30);
-      const vals: (string | number)[] = [id, `P${id}`, `T${String(t).padStart(2, '0')}`, pos, 20 + rng.int(14), 185 + rng.int(30), ovr, ovr + rng.int(5)];
-      for (let k = 0; k < ATTR_KEYS.length; k++) vals.push(Math.min(99, Math.max(30, ovr + rng.int(21) - 10)));
-      for (let k = 0; k < TEND_KEYS.length; k++) vals.push(rng.int(100));
-      lines.push(vals.join(','));
-      id++;
-    }
-  }
-  return '﻿' + lines.join('\r\n');
-}
 
 function leagueFrom(csv: string): League {
   const r = importPlayersCsv(csv);
@@ -65,13 +48,15 @@ describe('修改與 overall 重算', () => {
     expect(applyEdit(base, { name: 'X' }).overall).toBe(base.overall);
   });
   it('能力平均提高 36 分，overall +1', () => {
-    const p = applyEdit(base, { three_point: Math.min(99, base.r.three_point + 36) });
     const gained = Math.min(99, base.r.three_point + 36) - base.r.three_point;
+    const p = applyEdit(base, { three_point: gained });
     expect(p.overall).toBe(Math.round(base.overall + gained / 36));
   });
-  it('normalizeEdit 去掉與原值相同的欄位', () => {
-    expect(normalizeEdit(base, { layup: base.r.layup })).toBeUndefined();
-    expect(normalizeEdit(base, { layup: base.r.layup + 1 })).toEqual({ layup: base.r.layup + 1 });
+  it('修改以差值儲存，與原值相同的欄位會被移除', () => {
+    expect(editFromValues(base, { layup: base.r.layup })).toBeUndefined();
+    expect(editFromValues(base, { layup: base.r.layup + 3 })).toEqual({ layup: 3 });
+    const grown = { ...base, r: { ...base.r, layup: base.r.layup + 2 } };
+    expect(applyEdit(grown, { layup: 3 }).r.layup).toBe(Math.min(99, base.r.layup + 5));
   });
 });
 
@@ -120,7 +105,7 @@ describe('賽季', () => {
     const league = leagueFrom(fakeCsv());
     const boosted: League = {
       ...league,
-      players: league.players.map((p) => (p.team === 'T01' ? applyEdit(p, Object.fromEntries(ATTR_KEYS.map((k) => [k, Math.min(99, p.r[k] + 15)]))) : p)),
+      players: league.players.map((p) => (p.team === 'T01' ? applyEdit(p, Object.fromEntries(ATTR_KEYS.map((k) => [k, 15]))) : p)),
     };
     let base = 0, up = 0;
     for (let i = 0; i < 3; i++) {
